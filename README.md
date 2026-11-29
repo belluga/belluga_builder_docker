@@ -165,3 +165,48 @@ O [runbook de publicação do Builder](builder-app/README.md#publicação-remota
 descreve o ensaio obrigatório com as mesmas imagens por digest, a migração do
 MongoDB e a verificação no servidor. O pacote de runtime usa Docker Compose e
 um Cloudflare Tunnel autorizado. Não exige checkout ou compilação no servidor.
+
+### Composição Builder por gitlink e digest
+
+No host de build, use a revisão de integração do repositório Docker e resolva
+somente os dois submódulos de código do Builder.
+
+```sh
+git submodule update --init -- builder-front builder-back
+tools/ci/build-builder-composition.sh \
+  "${PACED_READER_IMAGE:?informe a imagem PACED por digest}" \
+  "${PACED_READER_SHA:?informe o commit PACED da imagem}" \
+  /tmp/builder-composition.json
+```
+
+O comando usa os gitlinks do commit Docker, os contextos Git dos componentes
+e Buildx para publicar em `ghcr.io/belluga`. Autentique o builder no registry
+antes de executar o comando. `BUILDER_IMAGE_PREFIX` permite publicar no namespace
+isolado de um ensaio. A saída usa schema 1 e associa a revisão Docker, os dois
+gitlinks e cada imagem à origem e ao digest. O Reader é recebido do PACED. O
+Viewer expõe o SHA do Front em `/api/build`.
+
+No servidor, use o manifesto aprovado e os arquivos Compose, Caddy e de
+configuração de runtime. Para o namespace GHCR padrão, converta os digests do
+manifesto nas entradas do Compose. Forneça as demais variáveis e credenciais
+pelo ambiente do servidor.
+
+```sh
+export BUILDER_VIEWER_DIGEST="$(jq -er '.images.viewer.image | split("@sha256:")[1]' builder-composition.json)"
+export BUILDER_REGISTRY_DIGEST="$(jq -er '.images.registry.image | split("@sha256:")[1]' builder-composition.json)"
+export BUILDER_MCP_DIGEST="$(jq -er '.images.mcp.image | split("@sha256:")[1]' builder-composition.json)"
+export BUILDER_READER_DIGEST="$(jq -er '.images.reader.image | split("@sha256:")[1]' builder-composition.json)"
+docker compose -f compose.builder.remote.yaml pull
+docker compose -f compose.builder.remote.yaml up -d --no-build
+```
+
+A migração usa o mesmo digest do Registry. A configuração de ingress mantém
+Viewer e MCP no mesmo domínio. Para o ensaio descartável, use o overlay de
+smoke com referências completas por digest e portas loopback. Valide
+primeiro a composição privada. Ao testar a origem do túnel, preserve e confira
+o destino anterior, mantenha Cloudflare Access e restaure o roteamento após
+a verificação.
+
+A etapa de CI valida o SHA de cada gitlink e seu resultado de CI. Os estágios
+evoluem a implantação para slots blue-green, com teste de prontidão, troca de
+tráfego e rollback. O manifesto é o handoff entre essas etapas.
