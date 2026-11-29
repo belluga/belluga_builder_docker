@@ -219,3 +219,42 @@ a verificação.
 As próximas etapas de CI vão validar o SHA de cada gitlink e seu resultado de CI.
 Stage e Main vão usar slots blue-green, com teste de prontidão, troca de
 tráfego e rollback. O manifesto é o handoff entre essas etapas.
+
+### Controles de segurança por etapa
+
+A preparação verifica a composição em um registry OCI de loopback e com
+Mongo descartável. Os workflows e as permissões efetivas de GitHub, Atlas
+e Cloudflare são verificados na lane que usa cada ambiente.
+
+| Job ou serviço | Ref e ambiente | Capacidade e origem da credencial | Responsável e evidência |
+| --- | --- | --- | --- |
+| Validação de PR | PR das lanes, runner isolado | `GITHUB_TOKEN` com leitura mínima para checkout e checks. O job não recebe segredos de publicação, deploy ou runtime. | Front e Back nas lanes Dev e Stage e Docker na lane Dev. Registrar permissões por job, ações externas fixadas em SHA completo e execução sem segredos protegidos. |
+| Publicação de imagens | Ref aprovada após CI do SHA exato | Escrita no pacote GHCR via credencial GitHub do job publicador autorizado. O owner da lane provisiona acesso de pull para o smoke; o owner do ambiente provisiona o acesso de pull do host candidato. | Front e Back nas lanes Dev e Stage. Registrar origem, gitlink, SHA, digest e permissões efetivas do pacote. Docker Dev confere o manifesto, a execução do CI canônico e o Reader PACED por fonte e digest. |
+| Promoção de código | `dev → stage → main` | Proteção de branch e checks obrigatórios. A credencial de publicação de imagens não é reutilizada para promover código. | Front e Back em Stage e Main. Registrar ancestralidade, checks do SHA exato e digests admitidos. Main consome o pacote aprovado em Stage. |
+| Deploy do Docker | `stage` e `main`, GitHub Environments separados | Runner com identidade de deploy própria do ambiente e pull dos digests aprovados. Usar proteção de ambiente e restringir actor, ref e host. Configuração de runtime vem do destino. | `builder-ci-docker-atlas-validation` e `builder-ci-main-docker`. Registrar proteção efetiva, identidade do candidato, smoke concluído, troca de tráfego e prova de rollback. |
+| GitHub App e Cloudflare Access | Registry, por ambiente | `BUILDER_GITHUB_APP_CLIENT_SECRET` e PEM somente no Registry, com montagem de leitura. O destino recebe configuração própria do App e do Access por ambiente, incluindo `BUILDER_GITHUB_ACCESS_ISSUER` e `BUILDER_GITHUB_ACCESS_AUDIENCE`. Evidenciar instalação, escopo e política efetiva. | Docker Stage e Main com os responsáveis de GitHub e Cloudflare. Confirmar acesso pelo ingresso e restrição de acesso direto à origem. O smoke em loopback prova a topologia do Compose. |
+| MCP e Reader | Serviços internos, por ambiente | `BUILDER_MCP_BEARER_TOKEN` somente no MCP. `DELPHI_PROJECT_READER_TOKEN` e `DELPHI_PROJECT_READER_SCOPED_PROOF_TOKEN` distintos, fornecidos somente a Registry e Reader. | Docker Stage e Main. Conferir consumidores, isolamento e respostas pelos pontos de entrada previstos, mantendo valores fora dos registros. |
+| Atlas e migração | Registry e migração, por ambiente | `REGISTRY_MONGODB_URI` e `REGISTRY_CONTROL_DATABASE` são provisionados no destino por ambiente. O Compose atual passa o mesmo URI ao Registry e à migração, que prepara a base usada pelo Registry. | Docker Stage e Main com o responsável pelo Atlas. Conferir permissões efetivas e separar as identidades se a migração exigir privilégios que o Registry não precisa manter. Validar o schema com ambos os slots em cópia descartável antes da troca. |
+
+Para repetir a prova de preparação:
+
+1. Use o script de composição com publisher do registry descartável e confira
+   a revisão PACED que originou o Reader. Passe as quatro referências completas
+   do mesmo manifesto ao smoke. Em uma segunda execução do build, use um SHA
+   PACED diferente com a mesma imagem Reader e confirme a falha com o caminho
+   de saída ainda inexistente.
+2. Suba o Compose remoto com o overlay de smoke e os marcadores sintéticos
+   distintos gerados pelo runner. Antes de desmontar o projeto, use
+   `docker compose ps -aq <serviço>` e compare `docker inspect -f '{{.Image}}'`
+   de cada contêiner com `docker image inspect -f '{{.Id}}' <repo@digest>`.
+   Inclua `registry-migrate`: ele usa a imagem do Registry e já encerrou.
+3. Ainda com o projeto disponível, compare o ambiente dos contêineres
+   com os consumidores da tabela, sem imprimir seus valores. Procure os
+   marcadores nos logs dos serviços e na saída capturada do build e do smoke,
+   no manifesto, na configuração e no histórico das imagens. Capture e filtre
+   diagnósticos antes de publicar evidências. Registre apenas os resultados.
+
+Antes de promover ou publicar, cada responsável registra a evidência indicada
+na tabela. Uma execução isolada do smoke cobre a topologia privada, mas as
+proteções de branch e ambiente, as permissões do Atlas e a política de acesso à
+origem dependem da configuração real da lane.
