@@ -192,10 +192,19 @@ manifesto nas entradas do Compose. Forneça as demais variáveis e credenciais
 pelo ambiente do servidor.
 
 ```sh
-export BUILDER_VIEWER_DIGEST="$(jq -er '.images.viewer.image | split("@sha256:")[1]' builder-composition.json)"
-export BUILDER_REGISTRY_DIGEST="$(jq -er '.images.registry.image | split("@sha256:")[1]' builder-composition.json)"
-export BUILDER_MCP_DIGEST="$(jq -er '.images.mcp.image | split("@sha256:")[1]' builder-composition.json)"
-export BUILDER_READER_DIGEST="$(jq -er '.images.reader.image | split("@sha256:")[1]' builder-composition.json)"
+set -e
+jq -e '
+  .schema_version == 1 and
+  (.images.viewer.image | test("^ghcr[.]io/belluga/builder-viewer@sha256:[0-9a-f]{64}$")) and
+  (.images.registry.image | test("^ghcr[.]io/belluga/builder-registry@sha256:[0-9a-f]{64}$")) and
+  (.images.mcp.image | test("^ghcr[.]io/belluga/builder-mcp@sha256:[0-9a-f]{64}$")) and
+  (.images.reader.image | test("^ghcr[.]io/belluga/builder-project-reader@sha256:[0-9a-f]{64}$"))
+' builder-composition.json >/dev/null
+BUILDER_VIEWER_DIGEST="$(jq -er '.images.viewer.image | split("@sha256:")[1]' builder-composition.json)"
+BUILDER_REGISTRY_DIGEST="$(jq -er '.images.registry.image | split("@sha256:")[1]' builder-composition.json)"
+BUILDER_MCP_DIGEST="$(jq -er '.images.mcp.image | split("@sha256:")[1]' builder-composition.json)"
+BUILDER_READER_DIGEST="$(jq -er '.images.reader.image | split("@sha256:")[1]' builder-composition.json)"
+export BUILDER_VIEWER_DIGEST BUILDER_REGISTRY_DIGEST BUILDER_MCP_DIGEST BUILDER_READER_DIGEST
 docker compose -f compose.builder.remote.yaml pull
 docker compose -f compose.builder.remote.yaml up -d --no-build
 ```
@@ -207,6 +216,6 @@ primeiro a composição privada. Ao testar a origem do túnel, preserve e confir
 o destino anterior, mantenha Cloudflare Access e restaure o roteamento após
 a verificação.
 
-A etapa de CI valida o SHA de cada gitlink e seu resultado de CI. Os estágios
-evoluem a implantação para slots blue-green, com teste de prontidão, troca de
+As próximas etapas de CI vão validar o SHA de cada gitlink e seu resultado de CI.
+Stage e Main vão usar slots blue-green, com teste de prontidão, troca de
 tráfego e rollback. O manifesto é o handoff entre essas etapas.
