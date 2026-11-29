@@ -10,6 +10,10 @@ fi
 reader_image=$1
 reader_sha=$2
 manifest=$(realpath -m -- "$3")
+if [[ -d $manifest ]]; then
+  echo 'MANIFEST_PATH must name a file.' >&2
+  exit 64
+fi
 prefix=${BUILDER_IMAGE_PREFIX:-ghcr.io/belluga}
 cd "$(git rev-parse --show-toplevel)"
 docker_sha=$(git rev-parse HEAD)
@@ -96,4 +100,4 @@ jq -n \
       reader: {repository: $reader_repo, commit: $reader_sha, image: $reader}
     }
   }' > "$pending_manifest"
-mv -f -- "$pending_manifest" "$manifest"
+mv -fT -- "$pending_manifest" "$manifest"
