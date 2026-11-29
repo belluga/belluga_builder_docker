@@ -13,6 +13,10 @@ manifest=$(realpath -m -- "$3")
 prefix=${BUILDER_IMAGE_PREFIX:-ghcr.io/belluga}
 cd "$(git rev-parse --show-toplevel)"
 docker_sha=$(git rev-parse HEAD)
+git diff --quiet HEAD -- .gitmodules tools/ci/build-builder-composition.sh || {
+  echo 'Commit the composition build configuration before publishing images.' >&2
+  exit 1
+}
 
 pinned_checkout() {
   local path=$1 repository=$2 mode kind sha matched_path
@@ -39,20 +43,31 @@ docker run --rm --platform linux/amd64 --network none --entrypoint grep "$reader
   -aq "$reader_sha" /usr/local/bin/project-reader
 
 metadata=$(mktemp)
-trap 'rm -- "$metadata"' EXIT
+pending_manifest=
+cleanup() {
+  rm -- "$metadata"
+  if [[ -n $pending_manifest && -e $pending_manifest ]]; then
+    rm -- "$pending_manifest"
+  fi
+}
+trap cleanup EXIT
 
 build_image() {
   local name=$1 path=$2 tree=$3 repository=$4 sha=$5 digest resolved
   shift 5
   local image="$prefix/builder-$name"
   local tag="$image:$docker_sha"
+  : > "$metadata" || return
   git -C "$path" archive "$tree" |
     docker buildx build --platform linux/amd64 --push --metadata-file "$metadata" \
       --label "org.opencontainers.image.source=https://github.com/$repository" \
-      --label "org.opencontainers.image.revision=$sha" --tag "$tag" "$@" - >&2
-  digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata")
-  resolved=$(docker buildx imagetools inspect "$image@$digest" --format '{{.Manifest.Digest}}')
-  [[ $resolved == "$digest" ]]
+      --label "org.opencontainers.image.revision=$sha" --tag "$tag" "$@" - >&2 || return
+  digest=$(jq -er '."containerimage.digest" | select(test("^sha256:[0-9a-f]{64}$"))' "$metadata") || return
+  resolved=$(docker buildx imagetools inspect "$image@$digest" --format '{{.Manifest.Digest}}') || return
+  if [[ $resolved != "$digest" ]]; then
+    printf 'Published %s digest differs from Buildx metadata.\n' "$name" >&2
+    return 1
+  fi
   printf '%s@%s\n' "$image" "$digest"
 }
 
@@ -61,6 +76,7 @@ viewer_image=$(build_image viewer builder-front "$front_sha" "$front_repo" "$fro
 registry_image=$(build_image registry builder-back "$back_sha:go-app" "$back_repo" "$back_sha")
 mcp_image=$(build_image mcp builder-back "$back_sha:mcp-app" "$back_repo" "$back_sha")
 
+pending_manifest=$(mktemp -- "$manifest.XXXXXXXX")
 jq -n \
   --arg docker_sha "$docker_sha" \
   --arg front_repo "$front_repo" --arg back_repo "$back_repo" --arg reader_repo "$reader_repo" \
@@ -79,4 +95,5 @@ jq -n \
       mcp: {repository: $back_repo, commit: $back_sha, image: $mcp},
       reader: {repository: $reader_repo, commit: $reader_sha, image: $reader}
     }
-  }' > "$manifest"
+  }' > "$pending_manifest"
+mv -f -- "$pending_manifest" "$manifest"
