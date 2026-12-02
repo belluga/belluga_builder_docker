@@ -14,3 +14,9 @@
 	path = web-app
 	url = https://github.com/belluga/boilerplate_web.git
 	ignore = all
+[submodule "builder-front"]
+	path = builder-front
+	url = https://github.com/belluga/builder_front.git
+[submodule "builder-back"]
+	path = builder-back
+	url = https://github.com/belluga/builder_backend.git
