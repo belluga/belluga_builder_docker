@@ -2,6 +2,9 @@
 """Assertions for the disposable Builder Compose ingress rehearsal."""
 
 import base64
+import hashlib
+import io
+import tarfile
 from concurrent.futures import ThreadPoolExecutor
 import http.client
 import http.server
@@ -156,9 +159,57 @@ def encoded(value):
     return base64.urlsafe_b64encode(json.dumps(value, separators=(",", ":")).encode()).decode().rstrip("=")
 
 
+def hosted_pub_smoke(project, port, context):
+    package = "belluga_analysis_plugin"
+    version = "0.1.0"
+    metadata_path = f"/pub/api/packages/{package}"
+    archive_path = f"/pub/api/archives/{package}-{version}.tar.gz"
+    manifest = {"name": package, "version": version, "environment": {"sdk": ">=3.0.0 <4.0.0"}}
+    content = json.dumps(manifest).encode()
+    target = io.BytesIO()
+    with tarfile.open(fileobj=target, mode="w:gz") as archive:
+        entry = tarfile.TarInfo("pubspec.yaml")
+        entry.size = len(content)
+        archive.addfile(entry, io.BytesIO(content))
+    content = target.getvalue()
+    digest = hashlib.sha256(content).hexdigest()
+    fixture = {
+        "_id": version,
+        "commit": "a" * 40,
+        "manifest": json.dumps(manifest),
+        "sha256": digest,
+    }
+    identifier, = docker_output(
+        "ps", "-q", "--filter", f"label=com.docker.compose.project={project}",
+        "--filter", "label=com.docker.compose.service=mongo",
+    ).split()
+    install = (
+        f'const row={json.dumps(fixture)};'
+        f'row.archive=BinData(0,{json.dumps(base64.b64encode(content).decode())});'
+        f'db.getSiblingDB({json.dumps(os.environ["REGISTRY_CONTROL_DATABASE"])}).hosted_pub_publications.insertOne(row);'
+    )
+    docker_output("exec", identifier, "mongosh", "--quiet", "--eval", install)
+    status, headers, body = request(port, context, metadata_path, headers={"Accept": "application/vnd.pub.v2+json"})
+    require(status == 200 and headers.get("content-type") == "application/vnd.pub.v2+json",
+            "anonymous Hosted Pub metadata did not pass through Viewer")
+    latest = json.loads(body)["latest"]
+    require(latest["archive_sha256"] == digest and latest["archive_url"] == f"https://{HOST}{archive_path}",
+            "incorrect Hosted Pub metadata through ingress")
+    status, headers, body = request(port, context, archive_path)
+    require(status == 200 and headers.get("content-type") == "application/gzip" and body == content,
+            "archive did not pass through Viewer unchanged")
+    for neighbor in (metadata_path + "?branch=other", "/pub/api/packages/unknown", archive_path + "/extra"):
+        status, _, _ = request(port, context, neighbor)
+        require(status == 404, f"neighbor Hosted Pub route returned {status}")
+    status, _, _ = request(port, context, archive_path, "POST")
+    require(status == 405, "Hosted Pub write method accepted")
+    print("PASS anonymous Hosted Pub listing and archive through trusted HTTPS Viewer", flush=True)
+
+
 def live(project, http_port, https_port, context, source_sha):
     viewer_ready(https_port, context, source_sha)
     running_topology(project)
+    hosted_pub_smoke(project, https_port, context)
     state = encoded({"company_id": COMPANY, "project_id": PROJECT, "operation_id": "fixture-callback",
                      "nonce": base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")})
     callback = f"/admin/github/callback?setup_action=request&state={state}"
