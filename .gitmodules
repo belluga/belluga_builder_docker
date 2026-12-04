@@ -20,3 +20,11 @@
 [submodule "builder-back"]
 	path = builder-back
 	url = https://github.com/belluga/builder_backend.git
+[submodule "release-sources/flutter-harness"]
+	path = release-sources/flutter-harness
+	url = https://github.com/belluga/bulder-progressive-harness-flutter.git
+	ignore = all
+[submodule "release-sources/builder-app"]
+	path = release-sources/builder-app
+	url = https://github.com/belluga/builder-app.git
+	ignore = all
