@@ -28,3 +28,23 @@
 	path = release-sources/builder-app
 	url = https://github.com/belluga/builder-app.git
 	ignore = all
+[submodule "release-sources/go-mongodb-harness"]
+	path = release-sources/go-mongodb-harness
+	url = https://github.com/belluga/builder-progressive-harness-go-mongodb.git
+	ignore = all
+[submodule "release-sources/laravel-mongodb-harness"]
+	path = release-sources/laravel-mongodb-harness
+	url = https://github.com/belluga/builder-progressive-harness-laravel-mongodb.git
+	ignore = all
+[submodule "release-sources/typescript-postgresql-harness"]
+	path = release-sources/typescript-postgresql-harness
+	url = https://github.com/belluga/builder-progressive-harness-typescript-postgresql.git
+	ignore = all
+[submodule "release-sources/vue-vite-harness"]
+	path = release-sources/vue-vite-harness
+	url = https://github.com/belluga/builder-progressive-harness-vue-vite.git
+	ignore = all
+[submodule "release-sources/delphi-ai"]
+	path = release-sources/delphi-ai
+	url = https://github.com/belluga/delphi-ai.git
+	ignore = all
